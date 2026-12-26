@@ -67,17 +67,31 @@ namespace NovelpiaDownloader
                     BonusNeverCheck.Checked = config_dict["bonus_never"];
                 if (config_dict.ContainsKey("bonus_always"))
                     BonusAlwaysCheck.Checked = config_dict["bonus_always"];
-                if (config_dict.ContainsKey("email") && config_dict.ContainsKey("wd"))
+                if (config_dict.ContainsKey("chapter_plus_one"))
+                    ChapterPlusOneCheck.Checked = config_dict["chapter_plus_one"];
+                if (config_dict.ContainsKey("new_numbering"))
+                    NewNumberingCheck.Checked = config_dict["new_numbering"];
+                // Email login only when an email is saved; with empty fields the saved LOGINKEY is used.
+                if (config_dict.ContainsKey("email") && config_dict.ContainsKey("wd") && !string.IsNullOrEmpty(config_dict["email"] as string))
                     if (novelpia.Login(EmailText.Text = config_dict["email"], PasswordText.Text = config_dict["wd"]))
                     {
                         ConsoleBox.AppendText(Lang.T("login_ok"));
+                        FileLog(Lang.T("login_ok"));
                         LoginkeyText.Text = novelpia.loginkey;
                         return;
                     }
                     else
+                    {
                         ConsoleBox.AppendText(Lang.T("login_fail"));
+                        FileLog(Lang.T("login_fail"));
+                    }
                 if (config_dict.ContainsKey("loginkey"))
+                {
                     novelpia.loginkey = LoginkeyText.Text = config_dict["loginkey"];
+                    string keyMsg = "Saved LOGINKEY loaded (" + novelpia.loginkey.Length + " chars).\r\n";
+                    ConsoleBox.AppendText(keyMsg);
+                    FileLog(keyMsg);
+                }
             }
             else
                 ApplyLanguage(lang);
@@ -117,6 +131,8 @@ namespace NovelpiaDownloader
             public bool includeNovelNoInName, includeChapterRangeInName;
             public bool vertical, gothic;
             public bool bonusNever, bonusAlways;
+            public bool chapterPlusOne; // adds 1 to the chapter number in saved file names only
+            public bool newNumbering;   // true = newer upstream file numbering and From/To; false (default) = old downloader style
             public bool fromChecked, toChecked;
             public int fromN, toN;
             public int retry, threadNum;
@@ -171,6 +187,8 @@ namespace NovelpiaDownloader
                 gothic = GothicCheck.Checked,
                 bonusNever = BonusNeverCheck.Checked,
                 bonusAlways = BonusAlwaysCheck.Checked,
+                newNumbering = NewNumberingCheck.Checked,
+                chapterPlusOne = ChapterPlusOneCheck.Checked,
                 fromChecked = FromCheck.Checked,
                 toChecked = ToCheck.Checked,
                 fromN = (int)FromNum.Value,
@@ -362,7 +380,9 @@ namespace NovelpiaDownloader
                     existing.fromN == job.fromN && existing.toN == job.toN &&
                     existing.saveAsEpub == job.saveAsEpub &&
                     existing.vertical == job.vertical && existing.gothic == job.gothic &&
-                    existing.bonusNever == job.bonusNever && existing.bonusAlways == job.bonusAlways)
+                    existing.bonusNever == job.bonusNever && existing.bonusAlways == job.bonusAlways &&
+                    existing.newNumbering == job.newNumbering &&
+                    existing.chapterPlusOne == job.chapterPlusOne)
                     return true;
             }
             return false;
@@ -515,6 +535,12 @@ namespace NovelpiaDownloader
             bool bonusAlways = job.bonusAlways;
             int retry = job.retry;
             string path = job.targetPath;
+            _logNovel = novelNo;
+            FileLog("=== START novel " + novelNo + " '" + job.title + "' format=" + (saveAsEpub ? "epub" : "txt")
+                + " range=" + (job.fromChecked ? job.fromN.ToString() : "1") + "-" + (job.toChecked ? job.toN.ToString() : "end")
+                + " keepHtml=" + keepHtml + " threads=" + job.threadNum + " interval=" + job.interval + " -> " + path);
+            Log("  Cookies sent: " + DescribeCookies() + "\r\n");
+            EnableAdultMode();
             Log(Lang.T("sep") + Lang.T("download_start"));
             string directory = Path.Combine(Path.GetDirectoryName(path), novelNo);
             Directory.CreateDirectory(directory);
@@ -522,11 +548,17 @@ namespace NovelpiaDownloader
             float interval = job.interval;
             // Ranges work like the old downloader: From/To are positions in the novel's chapter
             // list, counted from 1 and inclusive (From 25 To 30 = the 25th to the 30th chapter).
-            int from = job.fromChecked ? Math.Max(job.fromN - 1, 0) : 0;
+            bool newNumbering = job.newNumbering;
+            // "+1 to chapter" only shifts the number written in the file name; ranges are untouched.
+            int fileNoOffset = job.chapterPlusOne ? 1 : 0;
+            // Default (old downloader): From/To are chapter positions, From is 1-based and To inclusive.
+            // "Newer numbering" ticked: From/To are EP numbers as in the upstream version.
+            int from = newNumbering ? (job.fromChecked ? job.fromN : 0) : (job.fromChecked ? Math.Max(job.fromN - 1, 0) : 0);
             int to = job.toChecked ? job.toN : int.MaxValue;
             _stopOnError = job.stopOnError;
             _retryCount = retry;
             _hadFatalError = false;
+            _novelGaveUp = false;
             Task.Run(() =>
             {
                 try
@@ -606,7 +638,7 @@ namespace NovelpiaDownloader
                             allChapters.Add((kind, chapterId, chapter.Groups[2].Value, epNo));
                             // Stop paginating once we pass the EP cap, unless "always
                             // include BONUS" still needs to sweep the trailing BONUS.
-                            if (allChapters.Count >= to && !bonusAlways)
+                            if ((newNumbering ? (!isBonus && epNo > to) : (allChapters.Count >= to)) && !bonusAlways)
                             {
                                 get_content = false;
                                 break;
@@ -631,6 +663,7 @@ namespace NovelpiaDownloader
                     {
                         int foundCnt = allChapters.Count;
                         int capturedStart = chaptersFoundLogStart;
+                        FileLog(Lang.T("chapter_list_done", foundCnt));
                         if (InvokeRequired)
                             Invoke(new Action(() => { int len = ConsoleBox.TextLength - capturedStart; ConsoleBox.Select(capturedStart, len); ConsoleBox.SelectedText = Lang.T("chapter_list_done", foundCnt) + "\r\n"; ConsoleBox.SelectionStart = ConsoleBox.TextLength; ConsoleBox.ScrollToCaret(); }));
                         else
@@ -642,22 +675,66 @@ namespace NovelpiaDownloader
                     // and a range never renumbers anything (starting at the 25th chapter gives
                     // chapter0024 onwards).
                     int listPos = -1;
+                    int bonusIdx = 0, bonusTailIdx = 0, runningMaxEp = 0, lastEpNo = 0;
                     foreach (var ch in allChapters)
                     {
                         listPos++;
                         bool isBonus = ch.kind == "BONUS";
-                        if (isBonus && bonusNever)
-                            continue;
-                        // "Always include BONUS" ignores the range for BONUS chapters only.
-                        if (!(isBonus && bonusAlways))
+                        string jsonPath, label;
+                        if (!newNumbering)
                         {
-                            if (listPos < from)
+                            if (isBonus && bonusNever)
                                 continue;
-                            if (listPos >= to)
-                                continue;
+                            // "Always include BONUS" ignores the range for BONUS chapters only.
+                            if (!(isBonus && bonusAlways))
+                            {
+                                if (listPos < from)
+                                    continue;
+                                if (listPos >= to)
+                                    continue;
+                            }
+                            jsonPath = Path.Combine(directory, $"{(listPos + fileNoOffset).ToString().PadLeft(4, '0')}.json");
+                            label = isBonus ? "BONUS" : $"EP.{ch.epNo:D4}";
                         }
-                        string jsonPath = Path.Combine(directory, $"{listPos.ToString().PadLeft(4, '0')}.json");
-                        string label = isBonus ? "BONUS" : $"EP.{ch.epNo:D4}";
+                        else if (isBonus)
+                        {
+                            // Newer upstream behaviour: bonus_NNNN files, ranges counted in EP numbers.
+                            bonusIdx++;
+                            if (bonusNever)
+                                continue;
+                            if (!bonusAlways)
+                            {
+                                bool isTail = maxEpFinal > 0 && runningMaxEp >= maxEpFinal;
+                                if (isTail)
+                                {
+                                    int virtualNo = maxEpFinal + (++bonusTailIdx);
+                                    if (virtualNo < from)
+                                        continue;
+                                    if (virtualNo > to)
+                                        break;
+                                }
+                                else
+                                {
+                                    if (lastEpNo < from || lastEpNo > to)
+                                        continue;
+                                }
+                            }
+                            jsonPath = Path.Combine(directory, $"bonus_{bonusIdx.ToString().PadLeft(4, '0')}.json");
+                            label = "BONUS";
+                        }
+                        else
+                        {
+                            int chapterNo = ch.epNo;
+                            if (chapterNo > runningMaxEp)
+                                runningMaxEp = chapterNo;
+                            lastEpNo = chapterNo;
+                            if (chapterNo < from)
+                                continue;
+                            if (chapterNo > to)
+                                continue;
+                            jsonPath = Path.Combine(directory, $"{(chapterNo + fileNoOffset).ToString().PadLeft(4, '0')}.json");
+                            label = $"EP.{chapterNo:D4}";
+                        }
                         string encodedName = HttpUtility.HtmlEncode(ch.chapterName);
                         threads.Add(new Thread(() =>
                         {
@@ -703,6 +780,13 @@ namespace NovelpiaDownloader
                     EndProgressPhase(Lang.T("phase_chapters"));
                     threads.Clear();
                     coverThread?.Join();
+                    if (_novelGaveUp)
+                    {
+                        Log("  ✗ novel " + novelNo + " skipped: the site refused every chapter request (" + _giveUpReason + "). Open it in the browser to check, then add it again.\r\n");
+                        FileLog("=== SKIPPED novel " + novelNo + " (no chapter could be fetched)");
+                        try { Directory.Delete(directory, true); } catch { }
+                        return;
+                    }
                     if (_cancelRequested)
                         Log(Lang.T("cancelled"));
                     else if (_hadFatalError)
@@ -866,6 +950,12 @@ namespace NovelpiaDownloader
                     }
                     Directory.Delete(directory, true);
                     Log(Lang.T("download_done") + Lang.T("sep"));
+                    FileLog("=== END novel " + novelNo + " -> " + path);
+                }
+                catch (Exception ex)
+                {
+                    Log("  ✗ novel " + novelNo + " stopped by an error: " + ex.Message + "\r\n");
+                    FileLog(ex.ToString());
                 }
                 finally
                 {
@@ -901,19 +991,48 @@ namespace NovelpiaDownloader
         // works or Stop is pressed. (The Retry box now only applies to image downloads.)
         private const int RetryWaitSeconds = 30;
 
+        // Queue runs only: if a novel has not delivered a single chapter after this many tries and the
+        // site keeps answering with the same pop-up page, skip that novel so the rest of the queue can
+        // go on (about 5 minutes). Set to 0 to retry forever like a single download.
+        private const int QueueGiveUpAttempts = 10;
+        // The adult/identity pop-up is a clear refusal, so it needs fewer tries before the novel is skipped.
+        private const int IdentityGiveUpAttempts = 3;
+        private volatile bool _novelGaveUp;
+        private string _giveUpReason = "";
+
         private void DownloadChapter(string chapterId, string chapterName, string jsonPath, string label)
         {
             string prefix = string.IsNullOrEmpty(label) ? "" : label + " ";
             for (int attempt = 1; ; attempt++)
             {
                 if (_cancelRequested || _hadFatalError) { Interlocked.Increment(ref _progress_skip); return; }
+                bool htmlReply = false;
+                bool identityRefusal = false;
+                string replyText = "";
                 try
                 {
                     string resp = PostRequest($"https://novelpia.com/proc/viewer_data/{chapterId}", novelpia.loginkey, null, "https://novelpia.com/");
                     if (string.IsNullOrEmpty(resp))
                         throw new Exception("empty response");
-                    if (resp.Contains("본인인증"))
-                        throw new Exception("identity verification required (본인인증)");
+                    // A real chapter reply holds its text lines under "s". Anything else (a limit
+                    // or error message sent with a normal 200 reply) is a failure, not a chapter.
+                    bool hasChapterText = Regex.IsMatch(resp, "\"s\"\\s*:\\s*\\[");
+                    if (!hasChapterText && resp.Contains("본인인증"))
+                    {
+                        // Only a reply WITHOUT chapter text counts as the identity-check refusal (a real
+                        // chapter may contain the word). The site's own message is written to the log.
+                        replyText = DescribeReply(resp);
+                        LogRawReply(chapterId, resp);
+                        identityRefusal = true;
+                        throw new Exception("identity verification required (본인인증): " + replyText);
+                    }
+                    if (!hasChapterText)
+                    {
+                        htmlReply = resp.TrimStart().StartsWith("<");
+                        replyText = DescribeReply(resp);
+                        if (htmlReply) LogRawReply(chapterId, resp);
+                        throw new Exception("no chapter text in reply: " + replyText);
+                    }
                     using (var file = new StreamWriter(jsonPath, false))
                         file.Write(resp);
                     Interlocked.Increment(ref _progress_done);
@@ -923,10 +1042,66 @@ namespace NovelpiaDownloader
                 }
                 catch (Exception ex)
                 {
+                    if (QueueGiveUpAttempts > 0 && _queueRunning
+                        && ((htmlReply && attempt >= QueueGiveUpAttempts) || (identityRefusal && attempt >= IdentityGiveUpAttempts))
+                        && Volatile.Read(ref _progress_done) == 0)
+                    {
+                        _giveUpReason = replyText;
+                        _novelGaveUp = true;
+                        _hadFatalError = true;
+                        Interlocked.Increment(ref _progress_skip);
+                        InsertLineAboveProgress($"  ✗ {prefix}{chapterName}  attempt {attempt} failed [{DescribeError(ex)}], giving up on this novel");
+                        return;
+                    }
                     InsertLineAboveProgress($"  ! {prefix}{chapterName}  attempt {attempt} failed [{DescribeError(ex)}], retrying in {RetryWaitSeconds}s");
                     SleepInterruptible(RetryWaitSeconds * 1000);
                 }
             }
+        }
+
+        // Short, readable summary of a reply that is not chapter data (key=value pairs).
+        private static string DescribeReply(string resp)
+        {
+            string text;
+            if (resp != null && resp.TrimStart().StartsWith("<"))
+            {
+                // A pop-up/HTML page: show only the visible words, not the markup.
+                text = Regex.Replace(resp, @"<(script|style)[^>]*>.*?</\1>", " ", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+                text = Regex.Replace(text, @"<[^>]+>", " ");
+                text = HttpUtility.HtmlDecode(text);
+                text = Regex.Replace(text, @"\s+", " ").Trim();
+                if (text.Length == 0) text = "(HTML page with no visible text)";
+                text = "popup: " + text;
+            }
+            else
+            {
+                try
+                {
+                    var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(resp);
+                    var parts = new List<string>();
+                    foreach (var kv in d)
+                        parts.Add(kv.Key + "=" + kv.Value);
+                    text = string.Join("; ", parts);
+                }
+                catch { text = resp; }
+                text = Regex.Replace(text ?? "", @"\s+", " ").Trim();
+            }
+            return text.Length > 300 ? text.Substring(0, 300) : text;
+        }
+
+        // Writes the start of an HTML reply to the log file once per different page, so the exact
+        // wording and markup can be read later.
+        private static readonly HashSet<string> _rawReplySeen = new HashSet<string>();
+        private void LogRawReply(string chapterId, string resp)
+        {
+            string visible = DescribeReply(resp);
+            lock (_rawReplySeen)
+            {
+                if (!_rawReplySeen.Add(visible)) return;
+            }
+            string raw = Regex.Replace(resp, @"\s+", " ").Trim();
+            if (raw.Length > 2000) raw = raw.Substring(0, 2000);
+            FileLog("  (raw reply for chapter id " + chapterId + ") " + raw);
         }
 
         // Short reason for a failed request, shown in the log (HTTP status plus the start of the reply).
@@ -1076,10 +1251,65 @@ namespace NovelpiaDownloader
             }
         }
 
-        private void Log(string message)
+        // File log. Every line shown in the log box is also appended to logs\log_<start time>.txt
+        // next to the exe, written straight to disk so a crash or power cut loses nothing.
+        // Lines with a failed chapter or image also go to logs\failed.txt. Passwords and the
+        // login key are never written here.
+        private static readonly object _fileLogLock = new object();
+        private static string _logDir, _logPath;
+        private string _logNovel = "";
+
+        private static void AppendToFile(string path, string text)
         {
+            bool isNew = !File.Exists(path);
+            using (var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite, 4096, FileOptions.WriteThrough))
+            {
+                if (isNew)
+                {
+                    byte[] bom = Encoding.UTF8.GetPreamble();
+                    fs.Write(bom, 0, bom.Length);
+                }
+                byte[] bytes = Encoding.UTF8.GetBytes(text);
+                fs.Write(bytes, 0, bytes.Length);
+                fs.Flush(true);
+            }
+        }
+
+        private void FileLog(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return;
+            try
+            {
+                lock (_fileLogLock)
+                {
+                    if (_logPath == null)
+                    {
+                        _logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
+                        Directory.CreateDirectory(_logDir);
+                        _logPath = Path.Combine(_logDir, "log_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
+                    }
+                    string novel = _logNovel;
+                    string prefix = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + (string.IsNullOrEmpty(novel) ? " " : " [" + novel + "] ");
+                    var sb = new StringBuilder();
+                    foreach (string line in text.Replace("\r\n", "\n").Split('\n'))
+                    {
+                        if (line.Trim().Length == 0) continue;
+                        sb.Append(prefix).Append(line.TrimEnd()).Append("\r\n");
+                    }
+                    string block = sb.ToString();
+                    AppendToFile(_logPath, block);
+                    if (text.Contains("✗"))
+                        AppendToFile(Path.Combine(_logDir, "failed.txt"), block);
+                }
+            }
+            catch { }
+        }
+
+        private void Log(string message, bool logged = false)
+        {
+            if (!logged) FileLog(message);
             if (InvokeRequired)
-                Invoke(new Action(() => Log(message)));
+                Invoke(new Action(() => Log(message, true)));
             else
             {
                 ConsoleBox.AppendText(message);
@@ -1139,6 +1369,7 @@ namespace NovelpiaDownloader
             _progress_fail = 0;
             _progress_skip = 0;
             _lastProgressTicks = 0;
+            FileLog(header + " (" + total + " items)");
             ConsoleBox.AppendText(header + "\r\n");
             _lastLineStart = ConsoleBox.TextLength;
             ConsoleBox.AppendText(BuildProgressLine());
@@ -1156,6 +1387,7 @@ namespace NovelpiaDownloader
             string summary = _cancelRequested
                 ? Lang.T("progress_summary_cancel", doneLabel, _progress_done, _progress_fail, _progress_total)
                 : Lang.T("progress_summary_done", doneLabel, _progress_done, _progress_fail, _progress_total);
+            FileLog(summary);
             ReplaceLastLine(summary);
             ConsoleBox.AppendText("\r\n");
             _lastLineStart = -1;
@@ -1171,11 +1403,12 @@ namespace NovelpiaDownloader
             ConsoleBox.ScrollToCaret();
         }
 
-        private void InsertLineAboveProgress(string text)
+        private void InsertLineAboveProgress(string text, bool logged = false)
         {
+            if (!logged) FileLog(text);
             if (InvokeRequired)
             {
-                BeginInvoke(new Action(() => InsertLineAboveProgress(text)));
+                BeginInvoke(new Action(() => InsertLineAboveProgress(text, true)));
                 return;
             }
             if (_lastLineStart < 0)
@@ -1292,13 +1525,101 @@ namespace NovelpiaDownloader
             }
         }
 
+        // Optional: if a file called cookie.txt sits next to the exe, its content (the browser's whole
+        // Cookie header) is sent with every request instead of LOGINKEY alone.
+        private static string CookieFilePath => Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "cookie.txt");
+
+        private static string ReadCookieFile()
+        {
+            try
+            {
+                if (!File.Exists(CookieFilePath)) return null;
+                string c = File.ReadAllText(CookieFilePath);
+                c = Regex.Replace(c, @"^\s*cookie\s*:\s*", "", RegexOptions.IgnoreCase);
+                c = Regex.Replace(c, @"[\r\n]+", " ").Trim();
+                return c.Length > 0 ? c : null;
+            }
+            catch { return null; }
+        }
+
+        private const string DefaultUserAgent = "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
+
+        // Optional: useragent.txt next to the exe holds your browser's User-Agent line. Use it together
+        // with cookie.txt so the requests come from the same "browser" the cookies belong to.
+        private static string ReadUserAgentFile()
+        {
+            try
+            {
+                string p = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "useragent.txt");
+                if (!File.Exists(p)) return null;
+                string u = Regex.Replace(File.ReadAllText(p), @"[\r\n]+", " ").Trim();
+                return u.Length > 0 ? u : null;
+            }
+            catch { return null; }
+        }
+
+        private static string BuildUserAgent()
+        {
+            return ReadUserAgentFile() ?? DefaultUserAgent;
+        }
+
+        private static string DescribeUserAgent()
+        {
+            return ReadUserAgentFile() != null ? "user agent from useragent.txt" : "default Android user agent";
+        }
+
+        private static string BuildCookie(string loginkey)
+        {
+            string fromFile = ReadCookieFile();
+            if (fromFile != null) return fromFile;
+            // Normal case: send back what the site set when the app logged in (like a browser would).
+            if (!string.IsNullOrEmpty(Novelpia.SessionCookie) && Novelpia.SessionKey == loginkey)
+                return Novelpia.SessionCookie;
+            return $"LOGINKEY={loginkey};";
+        }
+
+        // The site keeps "adult mode" per login session. A fresh login starts with it off, and
+        // 19+ novels then answer with the adult/identity popup even for a verified account.
+        // This sends the same request as the adult switch on the site (/proc/member_adt_mode,
+        // option=on). The server decides: "OK" = switched on, "auth" = the account is not
+        // identity-verified (nothing more to do), "login" = the session is not logged in.
+        private void EnableAdultMode()
+        {
+            try
+            {
+                string r = PostRequest("https://novelpia.com/proc/member_adt_mode", novelpia.loginkey, "option=on", "https://novelpia.com/");
+                string t = (r ?? "").Trim();
+                if (t.Length > 80) t = t.Substring(0, 80);
+                Log("  Adult mode request: " + t + "\r\n");
+                FileLog("adult mode request reply: " + t);
+            }
+            catch (Exception ex)
+            {
+                Log("  Adult mode request failed: " + ex.Message + "\r\n");
+                FileLog("adult mode request failed: " + ex.Message);
+            }
+        }
+
+        // What is being sent, for the log: cookie names only, never values.
+        private string DescribeCookies()
+        {
+            string c = ReadCookieFile();
+            if (c == null && !string.IsNullOrEmpty(Novelpia.SessionCookie) && Novelpia.SessionKey == novelpia.loginkey)
+                return "login session (" + Novelpia.SessionNote + "), " + DescribeUserAgent();
+            if (c == null)
+                return "LOGINKEY only (key " + (string.IsNullOrEmpty(novelpia.loginkey) ? "EMPTY" : novelpia.loginkey.Length + " chars") + "), " + DescribeUserAgent();
+            var names = c.Split(';').Select(p => p.Split('=')[0].Trim()).Where(n => n.Length > 0).ToList();
+            return "cookie.txt (" + names.Count + " cookies: " + string.Join(", ", names)
+                + (names.Contains("LOGINKEY") ? "" : "; WARNING no LOGINKEY in it") + "), " + DescribeUserAgent();
+        }
+
         private static string PostRequest(string url, string loginkey, string data = null, string referer = null)
         {
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = "POST";
-            request.UserAgent = "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
+            request.UserAgent = BuildUserAgent();
             request.ContentType = "application/x-www-form-urlencoded; charset=UTF-8";
-            request.Headers.Add("cookie", $"LOGINKEY={loginkey};");
+            request.Headers.Add("cookie", BuildCookie(loginkey));
             if (!string.IsNullOrEmpty(referer))
                 request.Referer = referer;
             if (!string.IsNullOrEmpty(data))
@@ -1319,8 +1640,8 @@ namespace NovelpiaDownloader
         {
             var request = (HttpWebRequest)WebRequest.Create(url);
             request.Method = "GET";
-            request.UserAgent = "Mozilla/5.0 (Linux; Android 6.0; Nexus 5 Build/MRA58N) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/112.0.0.0 Mobile Safari/537.36";
-            request.Headers.Add("cookie", $"LOGINKEY={loginkey};");
+            request.UserAgent = BuildUserAgent();
+            request.Headers.Add("cookie", BuildCookie(loginkey));
             var response = (HttpWebResponse)request.GetResponse();
             using (var streamReader = new StreamReader(response.GetResponseStream()))
             {
@@ -1403,7 +1724,9 @@ namespace NovelpiaDownloader
                 { "vertical", VerticalCheck.Checked },
                 { "gothic", GothicCheck.Checked },
                 { "bonus_never", BonusNeverCheck.Checked },
-                { "bonus_always", BonusAlwaysCheck.Checked }
+                { "bonus_always", BonusAlwaysCheck.Checked },
+                { "new_numbering", NewNumberingCheck.Checked },
+                { "chapter_plus_one", ChapterPlusOneCheck.Checked }
             };
             using (StreamWriter sw = new StreamWriter("config.json"))
             {

@@ -433,6 +433,12 @@ namespace NovelpiaDownloader
             { "ui_bonus_never", new Dictionary<string, string> {
                 { Ko, "BONUS 제외" }, { En, "Exclude BONUS" }, { ZhCn, "不下载BONUS" }, { ZhTw, "不下載BONUS" },
                 { Ja, "BONUS除外" }, { Vi, "Bỏ qua BONUS" }, { Th, "ไม่ดาวน์โหลด BONUS" }, { Id, "Tanpa BONUS" } } },
+            { "ui_chapter_plus_one", new Dictionary<string, string> {
+                { Ko, "파일명 화수 +1" }, { En, "+1 to chapter" }, { ZhCn, "文件名话数+1" }, { ZhTw, "檔名話數+1" },
+                { Ja, "ファイル名の話数+1" }, { Vi, "+1 số chương trong tên file" }, { Th, "+1 เลขตอนในชื่อไฟล์" }, { Id, "+1 nomor bab di nama file" } } },
+            { "ui_new_numbering", new Dictionary<string, string> {
+                { Ko, "새 버전 방식 번호 (EP 번호, bonus_ 이름)" }, { En, "Newer numbering (EP numbers, bonus_ names)" }, { ZhCn, "新版编号方式（EP编号、bonus_命名）" }, { ZhTw, "新版編號方式（EP編號、bonus_命名）" },
+                { Ja, "新バージョン方式の番号（EP番号、bonus_名）" }, { Vi, "Đánh số kiểu bản mới (số EP, tên bonus_)" }, { Th, "การเลขแบบเวอร์ชันใหม่ (เลข EP, ชื่อ bonus_)" }, { Id, "Penomoran versi baru (nomor EP, nama bonus_)" } } },
             { "ui_bonus_always", new Dictionary<string, string> {
                 { Ko, "BONUS 항상 포함" }, { En, "Always include BONUS" }, { ZhCn, "始终下载BONUS" }, { ZhTw, "始終下載BONUS" },
                 { Ja, "BONUS常に含める" }, { Vi, "Luôn lấy BONUS" }, { Th, "ดาวน์โหลด BONUS เสมอ" }, { Id, "Selalu sertakan BONUS" } } },
@@ -522,6 +528,8 @@ namespace NovelpiaDownloader
             f.GothicCheck.Text = T("ui_gothic");
             f.BonusNeverCheck.Text = T("ui_bonus_never");
             f.BonusAlwaysCheck.Text = T("ui_bonus_always");
+            f.NewNumberingCheck.Text = T("ui_new_numbering");
+            f.ChapterPlusOneCheck.Text = T("ui_chapter_plus_one");
 
             f.ThreadLabel.Text = T("ui_threads");
             f.IntervalLabel.Text = T("ui_interval");
@@ -608,41 +616,57 @@ namespace NovelpiaDownloader
             f.BonusNeverCheck.Location = new Point(15, 213);
             f.BonusAlwaysCheck.Location = new Point(col2X, 213);
 
-            f.OutputDirLabel.Location = new Point(15, 246);
+            f.NewNumberingCheck.AutoSize = true;
+            f.NewNumberingCheck.Location = new Point(15, 242);
+            f.ChapterPlusOneCheck.AutoSize = true;
+            int newNumRight = f.NewNumberingCheck.Location.X + MeasureWidth(f.NewNumberingCheck, f.NewNumberingCheck.Text, 24);
+            int plusOneW = MeasureWidth(f.ChapterPlusOneCheck, f.ChapterPlusOneCheck.Text, 24);
+            int plusOneX = Math.Max(col2X, newNumRight + 16);
+            if (plusOneX + plusOneW > dlInnerW - 6)
+            {
+                // Not enough room: keep "+1 to chapter" whole and shorten the long label with "...".
+                plusOneX = Math.Max(col2X, dlInnerW - 6 - plusOneW);
+                f.NewNumberingCheck.AutoSize = false;
+                f.NewNumberingCheck.AutoEllipsis = true;
+                f.NewNumberingCheck.Size = new Size(Math.Max(60, plusOneX - 8 - f.NewNumberingCheck.Location.X), 29);
+            }
+            f.ChapterPlusOneCheck.Location = new Point(plusOneX, 242);
+
+            f.OutputDirLabel.Location = new Point(15, 275);
             int saveLabelRight = f.OutputDirLabel.Location.X + MeasureWidth(f.OutputDirLabel, f.OutputDirLabel.Text, 8);
             int browseBtnW = MeasureWidth(f.OutputDirButton, f.OutputDirButton.Text, 26);
             if (browseBtnW < 70) browseBtnW = 70;
             int outputRightEdge = f.DownloadGroup.ClientSize.Width - 12;
             f.OutputDirButton.Size = new Size(browseBtnW, 32);
-            f.OutputDirButton.Location = new Point(outputRightEdge - browseBtnW, 243);
-            f.OutputDirText.Location = new Point(saveLabelRight + 4, 243);
+            f.OutputDirButton.Location = new Point(outputRightEdge - browseBtnW, 272);
+            f.OutputDirText.Location = new Point(saveLabelRight + 4, 272);
             f.OutputDirText.Size = new Size(f.OutputDirButton.Location.X - 6 - f.OutputDirText.Location.X, 31);
 
-            f.NovelNoLable.Location = new Point(15, 285);
+            f.NovelNoLable.Location = new Point(15, 314);
             int novelLabelRight = f.NovelNoLable.Location.X + MeasureWidth(f.NovelNoLable, f.NovelNoLable.Text, 8);
-            f.NovelNoText.Location = new Point(novelLabelRight + 4, 282);
+            f.NovelNoText.Location = new Point(novelLabelRight + 4, 311);
             f.NovelNoText.Size = new Size(outputRightEdge - f.NovelNoText.Location.X, 31);
 
-            f.ExtensionLabel.Location = new Point(15, 322);
+            f.ExtensionLabel.Location = new Point(15, 351);
             int extLabelRight = f.ExtensionLabel.Location.X + MeasureWidth(f.ExtensionLabel, f.ExtensionLabel.Text, 8);
-            f.EpubButton.Location = new Point(extLabelRight + 4, 319);
+            f.EpubButton.Location = new Point(extLabelRight + 4, 348);
             int epubRight = f.EpubButton.Location.X + MeasureWidth(f.EpubButton, f.EpubButton.Text, 28);
-            f.TxtButton.Location = new Point(epubRight + 8, 319);
+            f.TxtButton.Location = new Point(epubRight + 8, 348);
 
             int dlBtnW = MeasureWidth(f.DownloadButton, f.DownloadButton.Text, 28);
             if (dlBtnW < 80) dlBtnW = 80;
             f.DownloadButton.Size = new Size(dlBtnW, 36);
-            f.DownloadButton.Location = new Point(outputRightEdge - dlBtnW, 317);
+            f.DownloadButton.Location = new Point(outputRightEdge - dlBtnW, 346);
 
             int addBtnW = MeasureWidth(f.AddToListButton, f.AddToListButton.Text, 28);
             if (addBtnW < 80) addBtnW = 80;
             f.AddToListButton.Size = new Size(addBtnW, 36);
-            f.AddToListButton.Location = new Point(f.DownloadButton.Location.X - 8 - addBtnW, 317);
+            f.AddToListButton.Location = new Point(f.DownloadButton.Location.X - 8 - addBtnW, 346);
 
             int impBtnW = MeasureWidth(f.ImportListButton, f.ImportListButton.Text, 28);
             if (impBtnW < 80) impBtnW = 80;
             f.ImportListButton.Size = new Size(impBtnW, 36);
-            f.ImportListButton.Location = new Point(f.AddToListButton.Location.X - 8 - impBtnW, 317);
+            f.ImportListButton.Location = new Point(f.AddToListButton.Location.X - 8 - impBtnW, 346);
 
             int dlGroupBottomInner = f.DownloadButton.Location.Y + f.DownloadButton.Size.Height + 18;
 

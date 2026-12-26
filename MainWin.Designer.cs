@@ -43,6 +43,8 @@
             this.VerticalCheck = new System.Windows.Forms.CheckBox();
             this.BonusNeverCheck = new System.Windows.Forms.CheckBox();
             this.BonusAlwaysCheck = new System.Windows.Forms.CheckBox();
+            this.NewNumberingCheck = new System.Windows.Forms.CheckBox();
+            this.ChapterPlusOneCheck = new System.Windows.Forms.CheckBox();
             this.StopOnErrorCheck = new System.Windows.Forms.CheckBox();
             this.IncludeNovelNoCheck = new System.Windows.Forms.CheckBox();
             this.IncludeChapterRangeCheck = new System.Windows.Forms.CheckBox();
@@ -185,6 +187,8 @@
             this.DownloadGroup.Controls.Add(this.VerticalCheck);
             this.DownloadGroup.Controls.Add(this.BonusNeverCheck);
             this.DownloadGroup.Controls.Add(this.BonusAlwaysCheck);
+            this.DownloadGroup.Controls.Add(this.NewNumberingCheck);
+            this.DownloadGroup.Controls.Add(this.ChapterPlusOneCheck);
             this.DownloadGroup.Controls.Add(this.IncludeNovelNoCheck);
             this.DownloadGroup.Controls.Add(this.IncludeChapterRangeCheck);
             this.DownloadGroup.Controls.Add(this.DownloadImageCheck);
@@ -287,6 +291,26 @@
             this.BonusAlwaysCheck.TabIndex = 36;
             this.BonusAlwaysCheck.Text = "BONUS 항상 포함";
             this.BonusAlwaysCheck.UseVisualStyleBackColor = true;
+            //
+            // NewNumberingCheck
+            //
+            this.NewNumberingCheck.AutoSize = true;
+            this.NewNumberingCheck.Location = new System.Drawing.Point(15, 242);
+            this.NewNumberingCheck.Name = "NewNumberingCheck";
+            this.NewNumberingCheck.Size = new System.Drawing.Size(200, 29);
+            this.NewNumberingCheck.TabIndex = 56;
+            this.NewNumberingCheck.Text = "Newer numbering";
+            this.NewNumberingCheck.UseVisualStyleBackColor = true;
+            // 
+            // ChapterPlusOneCheck
+            // 
+            this.ChapterPlusOneCheck.AutoSize = true;
+            this.ChapterPlusOneCheck.Location = new System.Drawing.Point(220, 242);
+            this.ChapterPlusOneCheck.Name = "ChapterPlusOneCheck";
+            this.ChapterPlusOneCheck.Size = new System.Drawing.Size(170, 29);
+            this.ChapterPlusOneCheck.TabIndex = 57;
+            this.ChapterPlusOneCheck.Text = "+1 to chapter";
+            this.ChapterPlusOneCheck.UseVisualStyleBackColor = true;
             //
             // DownloadImageCheck
             //
@@ -833,5 +857,7 @@
         internal System.Windows.Forms.CheckBox GothicCheck;
         internal System.Windows.Forms.CheckBox BonusNeverCheck;
         internal System.Windows.Forms.CheckBox BonusAlwaysCheck;
+        internal System.Windows.Forms.CheckBox NewNumberingCheck;
+        internal System.Windows.Forms.CheckBox ChapterPlusOneCheck;
     }
 }

@@ -361,3 +361,9 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# Personal login data, never commit
+cookie.txt
+config.json
+logs/
+useragent.txt
